@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.0](https://github.com/mileszim/seekrit/compare/terraform-provider-v2.2.0...terraform-provider-v2.3.0) (2026-12-04)
+
+
+### Features
+
+* **keyring:** reuse account keys and default service tokens to ML-KEM-1024 ([#701](https://github.com/mileszim/seekrit/issues/701)) ([ff1cdd2](https://github.com/mileszim/seekrit/commit/ff1cdd2cd66a898ab7f57d6b95e7c8f6b1b62f3d))
+
 ## [2.2.0](https://github.com/mileszim/seekrit/compare/terraform-provider-v2.1.0...terraform-provider-v2.2.0) (2026-11-11)
 
 
