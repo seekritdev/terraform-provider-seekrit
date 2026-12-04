@@ -10,7 +10,7 @@ import (
 )
 
 func TestServiceTokenWireBoundary(t *testing.T) {
-	created, err := seekritcrypto.CreateServiceToken()
+	created, err := seekritcrypto.CreateServiceToken(false)
 	if err != nil {
 		t.Fatal(err)
 	}

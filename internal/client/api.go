@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+
+	seekritcrypto "github.com/seekritdev/terraform-provider-seekrit/internal/crypto"
 )
 
 // ── models (JSON shapes returned by apps/api) ───────────────────────────────
@@ -267,13 +269,14 @@ func (c *Client) UnlinkEnvGroup(ctx context.Context, orgID, envID, groupID strin
 
 // CreateTokenInput is the client-computed token registration payload.
 type CreateTokenInput struct {
-	Name          string  `json:"name"`
-	TokenID       string  `json:"tokenId"`
-	TokenHash     string  `json:"tokenHash"`
-	PublicKeyJwk  string  `json:"publicKeyJwk"`
-	Role          string  `json:"role"`
-	EnvironmentID *string `json:"environmentId,omitempty"`
-	ExpiresAt     *string `json:"expiresAt,omitempty"`
+	Recipient     *seekritcrypto.TokenRecipient `json:"recipient,omitempty"`
+	Name          string                        `json:"name"`
+	TokenID       string                        `json:"tokenId"`
+	TokenHash     string                        `json:"tokenHash"`
+	PublicKeyJwk  string                        `json:"publicKeyJwk"`
+	Role          string                        `json:"role"`
+	EnvironmentID *string                       `json:"environmentId,omitempty"`
+	ExpiresAt     *string                       `json:"expiresAt,omitempty"`
 }
 
 func (c *Client) CreateToken(ctx context.Context, orgID string, input CreateTokenInput) (*ServiceToken, error) {

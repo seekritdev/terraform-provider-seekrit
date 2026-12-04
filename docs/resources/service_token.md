@@ -50,6 +50,7 @@ output "ci_token" {
 
 - `environment_id` (String) The application environment (`env_…`) this token is bound to. Immutable — changing it mints a new token.
 - `expires_at` (String) Optional expiry (ISO 8601). Immutable — changing it mints a new token.
+- `legacy` (Boolean) Mint a v2 token for older clients. New tokens include ML-KEM-1024 by default. Changing this setting replaces the token.
 - `role` (String) Org capability: `member` (default) or `admin`. Immutable — changing it mints a new token.
 
 ### Read-Only

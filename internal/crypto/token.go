@@ -2,9 +2,13 @@ package crypto
 
 import (
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -15,7 +19,7 @@ import (
 // is sent to the server, which stores its SHA-256 hash and the public key.
 //
 // Bundle: skt_<22-char base62 id>_v2.<auth secret>.<pkcs8 private key, base64url>
-// (packages/crypto/src/token.ts).
+// The v3 bundle adds a 64-byte ML-KEM-1024 seed and presents the same v2 wire credential.
 const (
 	tokenPrefix   = "skt"
 	tokenIDLength = 22
@@ -33,6 +37,13 @@ type CreatedServiceToken struct {
 	TokenHash string
 	// PublicKeyJWK is stored server-side to wrap DEK grants for this token.
 	PublicKeyJWK string
+	Recipient    *TokenRecipient
+}
+
+// TokenRecipient is the public registration signed by the token's P-256 key.
+type TokenRecipient struct {
+	PublicKey string `json:"publicKey"`
+	Signature string `json:"signature"`
 }
 
 // randomTokenID reproduces token.ts randomTokenId: rejection-sampled base62 of
@@ -66,8 +77,12 @@ func HashToken(token string) string {
 
 // CreateServiceToken mints a fresh ECDH P-256 keypair and assembles the token
 // string, hash, and public JWK — the client-side half of POST /v1/orgs/{org}/tokens.
-func CreateServiceToken() (CreatedServiceToken, error) {
-	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+func CreateServiceToken(legacy bool) (CreatedServiceToken, error) {
+	signer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return CreatedServiceToken{}, err
+	}
+	priv, err := signer.ECDH()
 	if err != nil {
 		return CreatedServiceToken{}, err
 	}
@@ -89,18 +104,47 @@ func CreateServiceToken() (CreatedServiceToken, error) {
 	if err != nil {
 		return CreatedServiceToken{}, err
 	}
-	return CreatedServiceToken{
+	created := CreatedServiceToken{
 		Token:        token,
 		TokenID:      tokenID,
 		TokenHash:    HashToken(auth),
 		PublicKeyJWK: pubJWK,
-	}, nil
+	}
+	if legacy {
+		return created, nil
+	}
+	recipient, err := mlkem.GenerateKey1024()
+	if err != nil {
+		return CreatedServiceToken{}, err
+	}
+	publicKey := "mlkem1024." + b64.EncodeToString(recipient.EncapsulationKey().Bytes())
+	binding, err := json.Marshal([]string{"seekrit/service-token-recipient/v1", "register", tokenID, created.TokenHash, publicKey})
+	if err != nil {
+		return CreatedServiceToken{}, err
+	}
+	digest := sha256.Sum256(binding)
+	r, s, err := ecdsa.Sign(rand.Reader, signer, digest[:])
+	if err != nil {
+		return CreatedServiceToken{}, err
+	}
+	// WebCrypto's ECDSA representation is fixed-width R || S.
+	signature := make([]byte, 64)
+	r.FillBytes(signature[:32])
+	s.FillBytes(signature[32:])
+	created.Recipient = &TokenRecipient{PublicKey: publicKey, Signature: b64.EncodeToString(signature)}
+	created.Token = strings.Replace(token, "_v2.", "_v3.", 1) + "." + b64.EncodeToString(recipient.Bytes())
+	return created, nil
 }
 
 var serviceAuthRE = regexp.MustCompile(`^(skt_[0-9A-Za-z]+_v2\.[A-Za-z0-9_-]{43})(?:\.[A-Za-z0-9_-]+)?$`)
 
+var upgradedTokenRE = regexp.MustCompile(`^(skt_[0-9A-Za-z]+)_v3\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]{85}[AQgw]$`)
+
 // ServiceTokenAuth returns only the independent authentication credential.
 func ServiceTokenAuth(token string) (string, error) {
+	if m := upgradedTokenRE.FindStringSubmatch(token); m != nil {
+		return m[1] + "_v2." + m[2], nil
+	}
 	m := serviceAuthRE.FindStringSubmatch(token)
 	if m == nil {
 		return "", fmt.Errorf("a v2 service token is required for API access; replace legacy tokens in the dashboard")
@@ -130,7 +174,9 @@ func ParseServiceToken(token string) (tokenID string, priv *ecdh.PrivateKey, err
 	if !isBase62(idSuffix) {
 		return "", nil, fmt.Errorf("not a valid seekrit service token")
 	}
-	if strings.HasPrefix(keyB64, "v2.") {
+	if m := upgradedTokenRE.FindStringSubmatch(token); m != nil {
+		keyB64 = m[3]
+	} else if strings.HasPrefix(keyB64, "v2.") {
 		if _, err := ServiceTokenAuth(token); err != nil {
 			return "", nil, err
 		}

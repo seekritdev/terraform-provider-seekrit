@@ -2,8 +2,13 @@ package crypto
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/mlkem"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
+	"math/big"
 	"os"
 	"strings"
 	"testing"
@@ -154,11 +159,12 @@ func TestWrongKeyAndTamperFail(t *testing.T) {
 // TestSelfRoundTrip proves a Go-minted token is internally consistent: it
 // parses, hashes back to its own hash, and can wrap/unwrap its own DEK.
 func TestSelfRoundTrip(t *testing.T) {
-	created, err := CreateServiceToken()
+	created, err := CreateServiceToken(false)
 	if err != nil {
 		t.Fatalf("CreateServiceToken: %v", err)
 	}
-	if HashToken(strings.Join(strings.Split(created.Token, ".")[:2], ".")) != created.TokenHash {
+	auth, err := ServiceTokenAuth(created.Token)
+	if err != nil || HashToken(auth) != created.TokenHash {
 		t.Error("self hash mismatch")
 	}
 	tokenID, priv, err := ParseServiceToken(created.Token)
@@ -308,6 +314,58 @@ func TestSecretAADIsLoadBearing(t *testing.T) {
 	} {
 		if _, err := DecryptSecret(dek, v.SecretCiphertext, wrong); err == nil {
 			t.Errorf("DecryptSecret with AAD %q unexpectedly succeeded", wrong)
+		}
+	}
+}
+
+func TestServiceTokenRegistration(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		created, err := CreateServiceToken(legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth, err := ServiceTokenAuth(created.Token)
+		if err != nil || !strings.HasPrefix(auth, created.TokenID+"_v2.") || HashToken(auth) != created.TokenHash {
+			t.Fatal("wire credential changed")
+		}
+		_, priv, err := ParseServiceToken(created.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if legacy {
+			if created.Recipient != nil || !strings.HasPrefix(created.Token, auth+".") {
+				t.Fatal("unexpected recipient for v2")
+			}
+			continue
+		}
+		parts := strings.Split(created.Token, ".")
+		if len(parts) != 4 || created.Recipient == nil {
+			t.Fatal("incomplete v3 bundle")
+		}
+		seed, err := b64.DecodeString(parts[3])
+		if err != nil {
+			t.Fatal(err)
+		}
+		recipient, err := mlkem.NewDecapsulationKey1024(seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := "mlkem1024." + b64.EncodeToString(recipient.EncapsulationKey().Bytes())
+		if created.Recipient.PublicKey != expected {
+			t.Fatal("registered the wrong recipient")
+		}
+		binding, err := json.Marshal([]string{"seekrit/service-token-recipient/v1", "register", created.TokenID, created.TokenHash, expected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(binding)
+		signature, err := b64.DecodeString(created.Recipient.Signature)
+		if err != nil || len(signature) != 64 {
+			t.Fatal("invalid signature encoding")
+		}
+		public, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), priv.PublicKey().Bytes())
+		if err != nil || !ecdsa.Verify(public, digest[:], new(big.Int).SetBytes(signature[:32]), new(big.Int).SetBytes(signature[32:])) {
+			t.Fatal("invalid token recipient proof")
 		}
 	}
 }

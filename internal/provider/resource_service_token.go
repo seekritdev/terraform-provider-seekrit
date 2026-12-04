@@ -7,6 +7,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -28,6 +29,7 @@ func NewServiceTokenResource() resource.Resource { return &serviceTokenResource{
 type serviceTokenResource struct{ data *providerData }
 
 type serviceTokenModel struct {
+	Legacy        types.Bool   `tfsdk:"legacy"`
 	ID            types.String `tfsdk:"id"`
 	Name          types.String `tfsdk:"name"`
 	Role          types.String `tfsdk:"role"`
@@ -73,6 +75,11 @@ func (r *serviceTokenResource) Schema(_ context.Context, _ resource.SchemaReques
 					"Immutable — changing it mints a new token.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
+			"legacy": schema.BoolAttribute{
+				Optional:            true,
+				MarkdownDescription: "Mint a v2 token for older clients. New tokens include ML-KEM-1024 by default. Changing this setting replaces the token.",
+				PlanModifiers:       []planmodifier.Bool{boolplanmodifier.RequiresReplace()},
+			},
 			"expires_at": schema.StringAttribute{
 				Optional:            true,
 				MarkdownDescription: "Optional expiry (ISO 8601). Immutable — changing it mints a new token.",
@@ -114,7 +121,7 @@ func (r *serviceTokenResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 
-	created, err := crypto.CreateServiceToken()
+	created, err := crypto.CreateServiceToken(plan.Legacy.ValueBool())
 	if err != nil {
 		resp.Diagnostics.AddError("Error minting service token", err.Error())
 		return
@@ -127,6 +134,7 @@ func (r *serviceTokenResource) Create(ctx context.Context, req resource.CreateRe
 		Name:          plan.Name.ValueString(),
 		TokenID:       created.TokenID,
 		TokenHash:     created.TokenHash,
+		Recipient:     created.Recipient,
 		PublicKeyJwk:  created.PublicKeyJWK,
 		Role:          role,
 		EnvironmentID: optionalString(plan.EnvironmentID),
@@ -138,6 +146,7 @@ func (r *serviceTokenResource) Create(ctx context.Context, req resource.CreateRe
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, serviceTokenModel{
 		ID:            types.StringValue(tok.ID),
+		Legacy:        plan.Legacy,
 		Name:          types.StringValue(tok.Name),
 		Role:          types.StringValue(tok.Role),
 		EnvironmentID: stringOrNull(tok.EnvironmentID),
