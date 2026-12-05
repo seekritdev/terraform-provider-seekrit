@@ -28,7 +28,9 @@ package provider
 import (
 	"context"
 	"crypto/ecdh"
+	"filippo.io/hpke"
 	"fmt"
+	"github.com/seekritdev/terraform-provider-seekrit/internal/mlkemgrant"
 	"os"
 	"strings"
 	"sync"
@@ -64,49 +66,79 @@ type providerData struct {
 	client      *client.Client
 	orgID       string
 	tokenPriv   *ecdh.PrivateKey
+	tokenID     string
+	recipient   hpke.PrivateKey
 	tokenPubJWK string
 
 	// deks memoizes unwrapped environment DEKs for the life of one Terraform
-	// run, keyed by environment id. Writing twenty secrets into one environment
-	// would otherwise fetch and unwrap the same DEK twenty times. Guarded by a
+	// run, keyed by environment id and matched against the current generation and wrap.
+	// A hit saves repeated unwraps while respecting grant changes. Guarded by a
 	// mutex because Terraform applies resources concurrently.
 	//
 	// The DEK is key material, not a secret value, and it lives only in this
 	// process's memory — never in state, a plan file, or a log.
 	deksMu sync.Mutex
-	deks   map[string][]byte
+	deks   map[string]environmentKey
 }
 
-// envDEK returns the unwrapped DEK for an environment, fetching and caching it
-// on first use. It fails when the configured token holds no grant on the
-// environment, which is the common misconfiguration: the provider can only
-// encrypt for environments it can already decrypt.
-func (d *providerData) envDEK(ctx context.Context, envID string) ([]byte, error) {
-	d.deksMu.Lock()
-	defer d.deksMu.Unlock()
-	if dek, ok := d.deks[envID]; ok {
-		return dek, nil
-	}
-	wrapped, err := d.client.GetMyEnvKey(ctx, d.orgID, envID)
+type environmentKey struct {
+	dek                 []byte
+	generation, wrapped string
+}
+
+// Look up the current grant before reusing a locally unwrapped data key.
+// Revocation and a generation switch can both happen during a single apply.
+func (d *providerData) environmentKey(ctx context.Context, envID string) (environmentKey, error) {
+	grant, err := d.client.GetMyEnvKey(ctx, d.orgID, envID, d.recipient != nil)
 	if err != nil {
 		if client.IsForbidden(err) {
-			return nil, fmt.Errorf(
-				"the configured service token holds no key grant on environment %s, so it cannot "+
-					"encrypt or decrypt its secrets. Grant it access with a "+
-					"seekrit_environment_key_grant resource (or `seekrit grant`); "+
-					"environments this provider created already have one", envID)
+			return environmentKey{}, fmt.Errorf("the configured service token holds no key grant on environment %s. Grant it access with seekrit_environment_key_grant or seekrit grant: %w", envID, err)
 		}
-		return nil, err
+		return environmentKey{}, err
 	}
-	dek, err := crypto.UnwrapDEK(wrapped, d.tokenPriv)
+	generation := grant.Generation
+	if generation == "" {
+		generation = "legacy"
+	}
+	if grant.Legacy() && grant.Recipient != nil {
+		return environmentKey{}, fmt.Errorf("unexpected recipient on a legacy grant")
+	}
+	if !grant.Legacy() && (grant.Recipient == nil || grant.Recipient.Type != "service_token" || grant.Recipient.ID != d.tokenID) {
+		return environmentKey{}, fmt.Errorf("grant does not address the configured service token")
+	}
+	d.deksMu.Lock()
+	defer d.deksMu.Unlock()
+	if k, ok := d.deks[envID]; ok && k.generation == generation && k.wrapped == grant.Wrapped {
+		return k, nil
+	}
+	var dek []byte
+	if grant.Legacy() {
+		dek, err = crypto.UnwrapDEK(grant.Wrapped, d.tokenPriv)
+	} else {
+		dek, err = mlkemgrant.Open(grant, d.orgID, envID, d.tokenID, d.recipient)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("unwrapping the DEK for environment %s: %w", envID, err)
+		return environmentKey{}, fmt.Errorf("opening environment %s key: %w", envID, err)
 	}
+	k := environmentKey{dek, generation, grant.Wrapped}
 	if d.deks == nil {
-		d.deks = make(map[string][]byte)
+		d.deks = make(map[string]environmentKey)
 	}
-	d.deks[envID] = dek
-	return dek, nil
+	d.deks[envID] = k
+	return k, nil
+}
+
+func (d *providerData) wrapFor(ctx context.Context, envID string, k environmentKey, p mlkemgrant.Principal, jwk string) (client.WrappedKey, error) {
+	if k.generation == "legacy" {
+		wrapped, err := crypto.WrapDEK(k.dek, jwk)
+		return client.WrappedKey{WrappedDEK: wrapped}, err
+	}
+	pub, err := d.client.RecipientKey(ctx, d.orgID, p)
+	if err != nil {
+		return client.WrappedKey{}, err
+	}
+	wrapped, err := mlkemgrant.Seal(k.dek, d.orgID, envID, k.generation, p, pub)
+	return client.WrappedKey{WrappedDEK: wrapped, KeyGeneration: k.generation, PublicKey: pub}, err
 }
 
 // seekritProviderModel maps provider block configuration.
@@ -188,7 +220,7 @@ func (p *seekritProvider) Configure(ctx context.Context, req provider.ConfigureR
 
 	// The token string carries its own private key; derive the key material the
 	// resources need for DEK wrapping (environments) and grants (unwrap+rewrap).
-	_, priv, err := crypto.ParseServiceToken(token)
+	tokenID, priv, err := crypto.ParseServiceToken(token)
 	if err != nil {
 		resp.Diagnostics.AddAttributeError(path.Root("token"), "Invalid service token", err.Error())
 		return
@@ -200,7 +232,13 @@ func (p *seekritProvider) Configure(ctx context.Context, req provider.ConfigureR
 		return
 	}
 
+	recipient, err := crypto.RecipientKey(token)
+	if err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("token"), "Invalid recipient key", err.Error())
+		return
+	}
 	data := &providerData{
+		tokenID: tokenID, recipient: recipient,
 		client:      client.New(endpoint, token, p.version, nil),
 		orgID:       orgID,
 		tokenPriv:   priv,
@@ -208,6 +246,7 @@ func (p *seekritProvider) Configure(ctx context.Context, req provider.ConfigureR
 	}
 	resp.ResourceData = data
 	resp.DataSourceData = data
+	resp.EphemeralResourceData = data
 }
 
 func (p *seekritProvider) Resources(_ context.Context) []func() resource.Resource {

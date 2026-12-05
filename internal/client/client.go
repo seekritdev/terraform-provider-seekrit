@@ -79,7 +79,7 @@ func hasStatus(err error, status int) bool {
 }
 
 // do issues a request and decodes a JSON response into out (may be nil).
-func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+func (c *Client) do(ctx context.Context, method, path string, body, out any, generation ...string) error {
 	var reader io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -93,6 +93,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("accept", "application/json")
+	if len(generation) > 0 && generation[0] != "" {
+		req.Header.Set("x-seekrit-key-generation", generation[0])
+	}
 	token := strings.TrimSpace(c.token)
 	if seekritcrypto.IsServiceToken(token) {
 		token, err = seekritcrypto.ServiceTokenAuth(token)

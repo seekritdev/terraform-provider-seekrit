@@ -11,6 +11,7 @@ require (
 )
 
 require (
+	filippo.io/hpke v0.4.0
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/agext/levenshtein v1.2.3 // indirect
 	github.com/apparentlymart/go-textseg/v15 v15.0.0 // indirect

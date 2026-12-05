@@ -15,7 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/seekritdev/terraform-provider-seekrit/internal/client"
-	"github.com/seekritdev/terraform-provider-seekrit/internal/crypto"
+	"github.com/seekritdev/terraform-provider-seekrit/internal/mlkemgrant"
 )
 
 var (
@@ -121,28 +121,23 @@ func (r *environmentKeyGrantResource) Create(ctx context.Context, req resource.C
 	}
 	envID := plan.EnvironmentID.ValueString()
 
-	recipientJWK, err := r.recipientPublicKey(ctx, plan.PrincipalType.ValueString(), plan.PrincipalID.ValueString())
+	principal := mlkemgrant.Principal{Type: plan.PrincipalType.ValueString(), ID: plan.PrincipalID.ValueString()}
+	key, err := r.data.environmentKey(ctx, envID)
 	if err != nil {
-		resp.Diagnostics.AddError("Error resolving grant recipient", err.Error())
+		resp.Diagnostics.AddError("Error opening environment key", err.Error())
 		return
 	}
-	// Unwrap our own DEK for this env, then re-wrap it to the recipient.
-	ownWrapped, err := r.data.client.GetMyEnvKey(ctx, r.data.orgID, envID)
-	if err != nil {
-		resp.Diagnostics.AddError(
-			"Error fetching the environment key",
-			"The configured token must already hold a grant on this environment to grant others. "+err.Error(),
-		)
-		return
+	var jwk string
+	if key.generation == "legacy" {
+		jwk, err = r.recipientPublicKey(ctx, principal.Type, principal.ID)
+		if err != nil {
+			resp.Diagnostics.AddError("Error resolving grant recipient", err.Error())
+			return
+		}
 	}
-	dek, err := crypto.UnwrapDEK(ownWrapped, r.data.tokenPriv)
+	wrapped, err := r.data.wrapFor(ctx, envID, key, principal, jwk)
 	if err != nil {
-		resp.Diagnostics.AddError("Error unwrapping the environment key", err.Error())
-		return
-	}
-	wrapped, err := crypto.WrapDEK(dek, recipientJWK)
-	if err != nil {
-		resp.Diagnostics.AddError("Error wrapping the DEK for the recipient", err.Error())
+		resp.Diagnostics.AddError("Error wrapping environment key", err.Error())
 		return
 	}
 	grant, err := r.data.client.GrantEnvKey(ctx, r.data.orgID, envID,

@@ -2,7 +2,9 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -105,15 +107,24 @@ func (r *secretResource) Configure(_ context.Context, req resource.ConfigureRequ
 // write encrypts the plaintext under the environment DEK and stores the
 // ciphertext. Shared by Create and Update — they differ only in diagnostics.
 func (r *secretResource) write(ctx context.Context, envID, name, plaintext string) (*client.Secret, error) {
-	dek, err := r.data.envDEK(ctx, envID)
+	secret, err := r.encryptAndWrite(ctx, envID, name, plaintext)
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusPreconditionFailed && apiErr.Code == "stale_key_generation" {
+		return r.encryptAndWrite(ctx, envID, name, plaintext)
+	}
+	return secret, err
+}
+
+func (r *secretResource) encryptAndWrite(ctx context.Context, envID, name, plaintext string) (*client.Secret, error) {
+	key, err := r.data.environmentKey(ctx, envID)
 	if err != nil {
 		return nil, err
 	}
-	ciphertext, err := crypto.EncryptSecret(dek, plaintext, crypto.SecretAAD(envID, name))
+	ciphertext, err := crypto.EncryptSecret(key.dek, plaintext, crypto.SecretAAD(envID, name))
 	if err != nil {
 		return nil, fmt.Errorf("encrypting the secret value: %w", err)
 	}
-	return r.data.client.PutSecret(ctx, r.data.orgID, envID, name, ciphertext)
+	return r.data.client.PutSecret(ctx, r.data.orgID, envID, name, ciphertext, key.generation)
 }
 
 func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -210,8 +221,11 @@ func (r *secretResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.data.client.DeleteSecret(ctx, r.data.orgID,
-		state.EnvironmentID.ValueString(), state.Name.ValueString())
+	envID := state.EnvironmentID.ValueString()
+	env, err := r.data.client.GetEnvironment(ctx, r.data.orgID, envID)
+	if err == nil && env != nil {
+		err = r.data.client.DeleteSecret(ctx, r.data.orgID, envID, state.Name.ValueString(), env.KeyGeneration)
+	}
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Error deleting secret", err.Error())
 	}

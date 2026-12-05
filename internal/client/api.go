@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"github.com/seekritdev/terraform-provider-seekrit/internal/mlkemgrant"
 	"net/url"
 
 	seekritcrypto "github.com/seekritdev/terraform-provider-seekrit/internal/crypto"
@@ -32,6 +33,7 @@ type Group struct {
 
 // Environment is owned by exactly one of an application or a group.
 type Environment struct {
+	KeyGeneration string  `json:"keyGeneration"`
 	ID            string  `json:"id"`
 	ApplicationID *string `json:"applicationId"`
 	GroupID       *string `json:"groupId"`
@@ -219,14 +221,22 @@ func (c *Client) DeleteEnvironment(ctx context.Context, orgID, envID string) err
 
 // GetMyEnvKey returns the calling principal's wrapped DEK for an environment —
 // needed to unwrap the DEK before re-wrapping it for a grant.
-func (c *Client) GetMyEnvKey(ctx context.Context, orgID, envID string) (string, error) {
+func (c *Client) GetMyEnvKey(ctx context.Context, orgID, envID string, upgraded bool) (mlkemgrant.Grant, error) {
+	var grant mlkemgrant.Grant
+	path := fmt.Sprintf("/v1/orgs/%s/envs/%s/key?includeGeneration=1", orgID, envID)
+	if upgraded {
+		path += "&grants=ml-kem-1024"
+	}
+	err := c.do(ctx, "GET", path, nil, &grant)
+	return grant, err
+}
+
+func (c *Client) RecipientKey(ctx context.Context, orgID string, p mlkemgrant.Principal) (string, error) {
 	var out struct {
-		WrappedDek string `json:"wrappedDek"`
+		PublicKey string `json:"publicKey"`
 	}
-	if err := c.do(ctx, "GET", fmt.Sprintf("/v1/orgs/%s/envs/%s/key", orgID, envID), nil, &out); err != nil {
-		return "", err
-	}
-	return out.WrappedDek, nil
+	err := c.do(ctx, "GET", fmt.Sprintf("/v1/orgs/%s/recipient-keys/%s/%s", orgID, url.PathEscape(p.Type), url.PathEscape(p.ID)), nil, &out)
+	return out.PublicKey, err
 }
 
 // ── environment ↔ group composition ─────────────────────────────────────────
@@ -342,15 +352,15 @@ func (c *Client) ListEnvKeys(ctx context.Context, orgID, envID string) ([]Enviro
 	return out.Grants, nil
 }
 
-func (c *Client) GrantEnvKey(ctx context.Context, orgID, envID, principalType, principalID, wrappedDek string) (*EnvironmentKeyGrant, error) {
+func (c *Client) GrantEnvKey(ctx context.Context, orgID, envID, principalType, principalID string, wrap WrappedKey) (*EnvironmentKeyGrant, error) {
 	var out struct {
 		Grant EnvironmentKeyGrant `json:"grant"`
 	}
-	body := map[string]string{
-		"principalType": principalType,
-		"principalId":   principalID,
-		"wrappedDek":    wrappedDek,
-	}
+	body := struct {
+		PrincipalType string `json:"principalType"`
+		PrincipalID   string `json:"principalId"`
+		WrappedKey
+	}{principalType, principalID, wrap}
 	if err := c.do(ctx, "POST", fmt.Sprintf("/v1/orgs/%s/envs/%s/keys", orgID, envID), body, &out); err != nil {
 		return nil, err
 	}
@@ -486,21 +496,21 @@ func (c *Client) GetSecret(ctx context.Context, orgID, envID, name string) (*Sec
 
 // PutSecret stores a secret's ciphertext, creating it or appending a version.
 // ciphertext is an `sc1.` blob the caller produced locally (internal/crypto).
-func (c *Client) PutSecret(ctx context.Context, orgID, envID, name, ciphertext string) (*Secret, error) {
+func (c *Client) PutSecret(ctx context.Context, orgID, envID, name, ciphertext, generation string) (*Secret, error) {
 	var out struct {
 		Secret Secret `json:"secret"`
 	}
 	err := c.do(ctx, "PUT", fmt.Sprintf("/v1/orgs/%s/envs/%s/secrets/%s", orgID, envID, url.PathEscape(name)),
-		map[string]string{"ciphertext": ciphertext}, &out)
+		map[string]string{"ciphertext": ciphertext}, &out, generation)
 	if err != nil {
 		return nil, err
 	}
 	return &out.Secret, nil
 }
 
-func (c *Client) DeleteSecret(ctx context.Context, orgID, envID, name string) error {
+func (c *Client) DeleteSecret(ctx context.Context, orgID, envID, name, generation string) error {
 	return c.do(ctx, "DELETE",
-		fmt.Sprintf("/v1/orgs/%s/envs/%s/secrets/%s", orgID, envID, url.PathEscape(name)), nil, nil)
+		fmt.Sprintf("/v1/orgs/%s/envs/%s/secrets/%s", orgID, envID, url.PathEscape(name)), nil, nil, generation)
 }
 
 // AppAccessRecipient is a persistent recipient of an application's environment keys.
@@ -512,10 +522,15 @@ type UserGrant struct {
 	UserID     string `json:"userId"`
 	WrappedDEK string `json:"wrappedDek"`
 }
+type WrappedKey struct {
+	WrappedDEK    string `json:"wrappedDek"`
+	KeyGeneration string `json:"keyGeneration,omitempty"`
+	PublicKey     string `json:"publicKey,omitempty"`
+}
 type AppAccessGrant struct {
 	EnvironmentID string `json:"environmentId"`
 	UserID        string `json:"userId"`
-	WrappedDEK    string `json:"wrappedDek"`
+	WrappedKey
 }
 
 func environmentBody(name, slug, wrapped string, grants [][]UserGrant) map[string]any {

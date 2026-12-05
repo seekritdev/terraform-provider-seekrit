@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/seekritdev/terraform-provider-seekrit/internal/client"
 	"github.com/seekritdev/terraform-provider-seekrit/internal/crypto"
+	"github.com/seekritdev/terraform-provider-seekrit/internal/mlkemgrant"
 )
 
 func (d *providerData) wrapAppRecipients(ctx context.Context, kind, id string, dek []byte) ([]client.UserGrant, error) {
@@ -58,15 +59,15 @@ func (d *providerData) wrapGroupAppAccess(ctx context.Context, envID, groupID st
 			if granted[recipient.UserID] {
 				continue
 			}
-			dek, err := d.envDEK(ctx, groupEnv.ID)
+			key, err := d.environmentKey(ctx, groupEnv.ID)
 			if err != nil {
 				return nil, err
 			}
-			wrapped, err := crypto.WrapDEK(dek, recipient.PublicKeyJWK)
+			wrapped, err := d.wrapFor(ctx, groupEnv.ID, key, mlkemgrant.Principal{Type: "user", ID: recipient.UserID}, recipient.PublicKeyJWK)
 			if err != nil {
 				return nil, err
 			}
-			result = append(result, client.AppAccessGrant{EnvironmentID: groupEnv.ID, UserID: recipient.UserID, WrappedDEK: wrapped})
+			result = append(result, client.AppAccessGrant{EnvironmentID: groupEnv.ID, UserID: recipient.UserID, WrappedKey: wrapped})
 		}
 	}
 	return result, nil

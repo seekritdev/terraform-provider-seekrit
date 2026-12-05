@@ -102,12 +102,12 @@ func (e *secretEphemeralResource) Open(ctx context.Context, req ephemeral.OpenRe
 			fmt.Sprintf("No secret named %q in environment %s.", name, envID))
 		return
 	}
-	dek, err := e.data.envDEK(ctx, envID)
+	key, err := e.data.environmentKey(ctx, envID)
 	if err != nil {
 		resp.Diagnostics.AddError("Error resolving the environment key", err.Error())
 		return
 	}
-	value, err := crypto.DecryptSecret(dek, secret.Ciphertext, crypto.SecretAAD(envID, name))
+	value, err := crypto.DecryptSecret(key.dek, secret.Ciphertext, crypto.SecretAAD(envID, name))
 	if err != nil {
 		resp.Diagnostics.AddError("Error decrypting secret", err.Error())
 		return
@@ -184,7 +184,7 @@ func (e *secretsEphemeralResource) Open(ctx context.Context, req ephemeral.OpenR
 		resp.Diagnostics.AddError("Error listing secrets", err.Error())
 		return
 	}
-	dek, err := e.data.envDEK(ctx, envID)
+	key, err := e.data.environmentKey(ctx, envID)
 	if err != nil {
 		resp.Diagnostics.AddError("Error resolving the environment key", err.Error())
 		return
@@ -193,7 +193,7 @@ func (e *secretsEphemeralResource) Open(ctx context.Context, req ephemeral.OpenR
 	values := make(map[string]string, len(secrets))
 	names := make([]string, 0, len(secrets))
 	for _, s := range secrets {
-		value, err := crypto.DecryptSecret(dek, s.Ciphertext, crypto.SecretAAD(envID, s.Name))
+		value, err := crypto.DecryptSecret(key.dek, s.Ciphertext, crypto.SecretAAD(envID, s.Name))
 		if err != nil {
 			// Name the secret, never the ciphertext or any partial plaintext.
 			resp.Diagnostics.AddError("Error decrypting secret",

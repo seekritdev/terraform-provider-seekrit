@@ -9,7 +9,9 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
+	"filippo.io/hpke"
 	"fmt"
+	"github.com/seekritdev/terraform-provider-seekrit/internal/mlkemgrant"
 	"regexp"
 	"strings"
 )
@@ -138,7 +140,7 @@ func CreateServiceToken(legacy bool) (CreatedServiceToken, error) {
 
 var serviceAuthRE = regexp.MustCompile(`^(skt_[0-9A-Za-z]+_v2\.[A-Za-z0-9_-]{43})(?:\.[A-Za-z0-9_-]+)?$`)
 
-var upgradedTokenRE = regexp.MustCompile(`^(skt_[0-9A-Za-z]+)_v3\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]{85}[AQgw]$`)
+var upgradedTokenRE = regexp.MustCompile(`^(skt_[0-9A-Za-z]+)_v3\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{85}[AQgw])$`)
 
 // ServiceTokenAuth returns only the independent authentication credential.
 func ServiceTokenAuth(token string) (string, error) {
@@ -150,6 +152,14 @@ func ServiceTokenAuth(token string) (string, error) {
 		return "", fmt.Errorf("a v2 service token is required for API access; replace legacy tokens in the dashboard")
 	}
 	return m[1], nil
+}
+
+// RecipientKey recovers the independent seed, which stays in the provider process.
+func RecipientKey(token string) (hpke.PrivateKey, error) {
+	if m := upgradedTokenRE.FindStringSubmatch(token); m != nil {
+		return mlkemgrant.Key(m[4])
+	}
+	return nil, nil
 }
 
 // IsServiceToken reports whether a credential is a seekrit service token.
