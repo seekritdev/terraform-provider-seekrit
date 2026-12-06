@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/mileszim/seekrit/compare/terraform-provider-v2.4.0...terraform-provider-v3.0.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **keys:** New branches and Terraform environments require ML-KEM-1024-ready recipients and recovery by default. Use --legacy, MCP legacy: true, or Terraform legacy = true when creating an environment for older clients. Pass --suite x-wing to retain the former standalone keygen format. The updated Terraform modules require the 3.x provider.
+
+### Features
+
+* **keys:** default branches, Terraform environments and keygen to ML-KEM-1024 ([#719](https://github.com/mileszim/seekrit/issues/719)) ([cdf6248](https://github.com/mileszim/seekrit/commit/cdf62487df355d3c2a1b01b159beac2645d9d4dd))
+
 ## [2.4.0](https://github.com/mileszim/seekrit/compare/terraform-provider-v2.3.0...terraform-provider-v2.4.0) (2026-12-05)
 
 
