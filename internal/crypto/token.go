@@ -48,13 +48,11 @@ type TokenRecipient struct {
 	Signature string `json:"signature"`
 }
 
-// randomTokenID reproduces token.ts randomTokenId: rejection-sampled base62 of
-// length 22, prefixed with "skt_". (The exact RNG need not match the TS output;
-// only the alphabet and shape matter for a fresh random id.)
-func randomTokenID() (string, error) {
-	out := make([]byte, 0, tokenIDLength)
-	for len(out) < tokenIDLength {
-		buf := make([]byte, tokenIDLength-len(out))
+// RandomID generates a rejection-sampled base62 identifier matching the seekrit API.
+func RandomID(prefix string, length int) (string, error) {
+	out := make([]byte, 0, length)
+	for len(out) < length {
+		buf := make([]byte, length-len(out))
 		if _, err := rand.Read(buf); err != nil {
 			return "", err
 		}
@@ -62,12 +60,12 @@ func randomTokenID() (string, error) {
 			if bb < 248 { // avoid modulo bias (248 = 62*4)
 				out = append(out, idAlphabet[int(bb)%62])
 			}
-			if len(out) == tokenIDLength {
+			if len(out) == length {
 				break
 			}
 		}
 	}
-	return tokenPrefix + "_" + string(out), nil
+	return prefix + "_" + string(out), nil
 }
 
 // HashToken computes base64url(SHA-256(token)) over the UTF-8 token bytes —
@@ -92,7 +90,7 @@ func CreateServiceToken(legacy bool) (CreatedServiceToken, error) {
 	if err != nil {
 		return CreatedServiceToken{}, err
 	}
-	tokenID, err := randomTokenID()
+	tokenID, err := RandomID(tokenPrefix, tokenIDLength)
 	if err != nil {
 		return CreatedServiceToken{}, err
 	}

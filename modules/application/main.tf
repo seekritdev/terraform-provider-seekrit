@@ -12,6 +12,7 @@ locals {
   # A slug is a fine default display name; "production" reads as "Production".
   environments = {
     for slug, env in var.environments : slug => {
+      legacy = env.legacy
       name   = coalesce(env.name, title(replace(slug, "-", " ")))
       groups = env.groups
     }
@@ -52,6 +53,7 @@ resource "seekrit_environment" "this" {
 
   application_id = seekrit_application.this.id
   name           = each.value.name
+  legacy         = each.value.legacy
   slug           = each.key
 }
 

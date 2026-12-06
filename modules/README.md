@@ -18,6 +18,8 @@ a module boundary adds a hop without removing any of the constraints — so
 
 ## Using them
 
+The application and group modules use ML-KEM-1024 for new environments. Set `legacy = true` on an entry in `environments` to create it for older clients or P-256 recovery.
+
 These modules are not published to the Terraform Registry. Source them from the
 provider's repository with a pinned tag:
 

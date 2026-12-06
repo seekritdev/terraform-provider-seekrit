@@ -9,7 +9,8 @@
 locals {
   environments = {
     for slug, env in var.environments : slug => {
-      name = coalesce(env.name, title(replace(slug, "-", " ")))
+      legacy = env.legacy
+      name   = coalesce(env.name, title(replace(slug, "-", " ")))
     }
   }
 
@@ -31,6 +32,7 @@ resource "seekrit_environment" "this" {
 
   group_id = seekrit_group.this.id
   name     = each.value.name
+  legacy   = each.value.legacy
   slug     = each.key
 }
 

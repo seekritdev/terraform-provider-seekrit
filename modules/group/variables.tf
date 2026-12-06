@@ -23,10 +23,13 @@ variable "environments" {
     `production` environment inherits, so the keys here should mirror the
     application environments that will compose this group.
 
+    Set `legacy = true` on an environment that needs P-256.
+
         environments = { production = {}, staging = { name = "Staging" } }
   EOT
   type = map(object({
-    name = optional(string)
+    legacy = optional(bool)
+    name   = optional(string)
   }))
 
   validation {

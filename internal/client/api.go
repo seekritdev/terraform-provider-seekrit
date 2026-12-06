@@ -166,28 +166,58 @@ func (c *Client) DeleteGroup(ctx context.Context, orgID, groupID string) error {
 
 // ── environments ────────────────────────────────────────────────────────────
 
-// CreateAppEnv creates an application-owned environment. wrappedDek is the DEK
-// wrapped to the calling principal's public key (see internal/crypto).
-func (c *Client) CreateAppEnv(ctx context.Context, orgID, appID, name, slug, wrappedDek string, userGrants ...[]UserGrant) (*Environment, error) {
-	var out struct {
-		Environment Environment `json:"environment"`
-	}
-	err := c.do(ctx, "POST", fmt.Sprintf("/v1/orgs/%s/apps/%s/envs", orgID, appID),
-		environmentBody(name, slug, wrappedDek, userGrants), &out)
-	if err != nil {
-		return nil, err
-	}
-	return &out.Environment, nil
+type CreationRecipient struct {
+	mlkemgrant.Principal
+	Label     string `json:"label"`
+	PublicKey string `json:"publicKey"`
+}
+type EnvironmentCreationPlan struct {
+	Recipients []CreationRecipient         `json:"recipients"`
+	Blockers   []string                    `json:"blockers"`
+	Recovery   *seekritcrypto.QuorumPolicy `json:"recovery"`
 }
 
-// CreateGroupEnv creates a group-owned environment.
-func (c *Client) CreateGroupEnv(ctx context.Context, orgID, groupID, name, slug, wrappedDek string, userGrants ...[]UserGrant) (*Environment, error) {
+func (c *Client) EnvironmentCreationPlan(ctx context.Context, orgID, kind, id string) (*EnvironmentCreationPlan, error) {
+	query := url.Values{}
+	if kind == "apps" {
+		query.Set("appId", id)
+	} else {
+		query.Set("groupId", id)
+	}
+	var out EnvironmentCreationPlan
+	err := c.do(ctx, "GET", fmt.Sprintf("/v1/orgs/%s/environment-creation-plan?%s", orgID, query.Encode()), nil, &out)
+	return &out, err
+}
+
+type RecoveryCreationKeys struct {
+	Policy    *seekritcrypto.QuorumPolicy `json:"policy"`
+	LegacyKey *string                     `json:"legacyKey"`
+}
+
+func (c *Client) RecoveryCreationKeys(ctx context.Context, orgID string) (*RecoveryCreationKeys, error) {
+	var out RecoveryCreationKeys
+	err := c.do(ctx, "GET", fmt.Sprintf("/v1/orgs/%s/recovery/quorum/creation", orgID), nil, &out)
+	return &out, err
+}
+
+type InitialGrant struct {
+	mlkemgrant.Principal
+	PublicKey  string `json:"publicKey"`
+	WrappedDEK string `json:"wrappedDek"`
+}
+
+type InitialGeneration struct {
+	EnvironmentID string                     `json:"environmentId"`
+	Generation    string                     `json:"keyGeneration"`
+	Grants        []InitialGrant             `json:"grants"`
+	Recovery      *seekritcrypto.QuorumCover `json:"recovery,omitempty"`
+}
+
+func (c *Client) CreateEnvironment(ctx context.Context, orgID, kind, id string, input map[string]any) (*Environment, error) {
 	var out struct {
 		Environment Environment `json:"environment"`
 	}
-	err := c.do(ctx, "POST", fmt.Sprintf("/v1/orgs/%s/groups/%s/envs", orgID, groupID),
-		environmentBody(name, slug, wrappedDek, userGrants), &out)
-	if err != nil {
+	if err := c.do(ctx, "POST", fmt.Sprintf("/v1/orgs/%s/%s/%s/envs", orgID, kind, id), input, &out); err != nil {
 		return nil, err
 	}
 	return &out.Environment, nil
@@ -533,13 +563,6 @@ type AppAccessGrant struct {
 	WrappedKey
 }
 
-func environmentBody(name, slug, wrapped string, grants [][]UserGrant) map[string]any {
-	body := map[string]any{"name": name, "slug": slug, "wrappedDek": wrapped}
-	if len(grants) > 0 {
-		body["userGrants"] = grants[0]
-	}
-	return body
-}
 func (c *Client) AccessRecipients(ctx context.Context, orgID, kind, id string) ([]AppAccessRecipient, error) {
 	var out struct {
 		Recipients []AppAccessRecipient `json:"recipients"`

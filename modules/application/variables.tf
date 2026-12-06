@@ -24,12 +24,15 @@ variable "environments" {
     environment — later entries win, matching the provider's `position`
     semantics.
 
+    Set `legacy = true` on an environment that needs P-256.
+
         environments = {
           production = { name = "Production", groups = [module.shared.group_id] }
           staging    = {}
         }
   EOT
   type = map(object({
+    legacy = optional(bool)
     name   = optional(string)
     groups = optional(list(string), [])
   }))

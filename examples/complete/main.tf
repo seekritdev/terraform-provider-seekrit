@@ -11,7 +11,7 @@ terraform {
   required_providers {
     seekrit = {
       source  = "seekritdev/seekrit"
-      version = "~> 1.0"
+      version = "~> 3.0"
     }
   }
 }

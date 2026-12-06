@@ -3,12 +3,12 @@
 page_title: "seekrit_environment Resource - seekrit"
 subcategory: ""
 description: |-
-  A seekrit environment, owned by exactly one of an application or a group. On create the provider generates the environment DEK and wraps it to the configured service token, so that token can immediately manage the environment's secrets. No secret plaintext is involved.
+  A seekrit environment, owned by exactly one of an application or a group. New environments use ML-KEM-1024. The provider wraps the data key locally for its service token, inherited app readers and the workspace recovery quorum.
 ---
 
 # seekrit_environment (Resource)
 
-A seekrit environment, owned by exactly one of an application or a group. On create the provider generates the environment DEK and wraps it to the configured service token, so that token can immediately manage the environment's secrets. No secret plaintext is involved.
+A seekrit environment, owned by exactly one of an application or a group. New environments use ML-KEM-1024. The provider wraps the data key locally for its service token, inherited app readers and the workspace recovery quorum.
 
 ## Example Usage
 
@@ -42,6 +42,7 @@ resource "seekrit_environment" "observability_production" {
 
 - `application_id` (String) The owning application id. Exactly one of `application_id` or `group_id` must be set. Immutable — changing ownership replaces the environment.
 - `group_id` (String) The owning group id. Exactly one of `application_id` or `group_id` must be set. Immutable — changing ownership replaces the environment.
+- `legacy` (Boolean) Use P-256 when creating this environment for older clients or an existing P-256 recovery policy. This creation preference does not replace or rekey existing environments.
 
 ### Read-Only
 

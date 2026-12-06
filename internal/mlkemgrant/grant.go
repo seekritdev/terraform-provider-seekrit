@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"filippo.io/hpke"
@@ -72,8 +73,28 @@ func Open(g Grant, org, env, tokenID string, key hpke.PrivateKey) ([]byte, error
 }
 
 func Seal(dek []byte, org, env, generation string, p Principal, public string) (string, error) {
+	info, err := context(org, env, generation, p, public)
+	if err != nil {
+		return "", err
+	}
+	return sealPayload("wd3", dek, public, info)
+}
+
+// SealShare uses the ws3 context shared by live recovery and the offline archive reader.
+func SealShare(payload []byte, org, env, generation string, p Principal, public, shareSet string, threshold, count, index int) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode([]string{"seekrit/environment-recovery/ws3", org, env, p.Type, p.ID, generation, public, shareSet, strconv.Itoa(threshold), strconv.Itoa(count), strconv.Itoa(index)})
+	if err != nil {
+		return "", err
+	}
+	return sealPayload("ws3", payload, public, bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}))
+}
+
+func sealPayload(prefix string, payload []byte, public string, info []byte) (string, error) {
 	encoded, ok := strings.CutPrefix(public, "mlkem1024.")
-	if !ok || len(dek) != 32 {
+	if !ok || len(payload) != 32 {
 		return "", errors.New("recipient needs an ML-KEM-1024 key")
 	}
 	raw, err := encoding.DecodeString(encoded)
@@ -84,17 +105,13 @@ func Seal(dek []byte, org, env, generation string, p Principal, public string) (
 	if err != nil {
 		return "", err
 	}
-	info, err := context(org, env, generation, p, public)
-	if err != nil {
-		return "", err
-	}
 	enc, sender, err := hpke.NewSender(key, hpke.HKDFSHA512(), hpke.AES256GCM(), info)
 	if err != nil {
 		return "", err
 	}
-	ciphertext, err := sender.Seal(nil, dek)
+	ciphertext, err := sender.Seal(nil, payload)
 	if err != nil {
 		return "", err
 	}
-	return "wd3." + encoding.EncodeToString(enc) + "." + encoding.EncodeToString(ciphertext), nil
+	return prefix + "." + encoding.EncodeToString(enc) + "." + encoding.EncodeToString(ciphertext), nil
 }

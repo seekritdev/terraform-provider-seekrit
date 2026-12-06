@@ -44,7 +44,7 @@ terraform {
   required_providers {
     seekrit = {
       source  = "seekritdev/seekrit"
-      version = "~> 1.0"
+      version = "~> 3.0"
     }
   }
 }
@@ -69,9 +69,7 @@ Two things follow from the token embedding its own private key:
   a `seekrit_environment_key_grant` resource) — otherwise `seekrit_secret` fails
   with a diagnostic saying exactly that.
 
-If the org has **recovery** enabled, note that environments created here are not
-recovery-protected at creation (the provider does not hold the org recovery
-public key). Run `seekrit recovery sync` to backfill.
+New app and group environments use ML-KEM-1024. The provider grants its own token and inherited app readers access at creation. If live recovery is enabled, it also wraps shares for the current custodians and threshold. Set `legacy = true` on an environment to keep an older client or P-256 recovery working. Upgrading the provider preserves existing environments and Terraform state.
 
 ## Resources
 
@@ -230,9 +228,7 @@ Two details that make the chain work, both easy to break:
 
 Two kinds of version appear in this tree, and only one of them can go stale.
 
-**Constraints are ranges.** `version = "~> 1.0"` means >= 1.0.0, < 2.0.0, so it
-stays correct for every 1.x release and is touched exactly once, at 2.0. Nothing
-to maintain.
+**Provider constraints are ranges.** The current modules require the 3.x provider for ML-KEM-1024 environment creation and the per-environment `legacy` option.
 
 **Pinned module tags are literals.** A `?ref=vX.Y.Z` suffix in a `git::` module source has
 to name a real release, and there are five places that show one. Those are
@@ -263,11 +259,6 @@ One-time setup, out of band:
 - Connect the provider on registry.terraform.io under the `seekritdev` namespace
   and register the matching **GPG public key** there.
 
-## Service token v2
+## Service-token compatibility
 
-Keep one `SEEKRIT_TOKEN`: `skt_<id>_v2.<auth-secret>.<private-key>`.
-The client sends only `skt_<id>_v2.<auth-secret>` to the API and uses the private
-key locally to decrypt. Legacy tokens are rejected before any API request;
-upgrade clients and replace legacy tokens through the dashboard. A stolen
-HTTP credential cannot decrypt environment payloads, but stealing the full
-local bundle still exposes the private key. Treat the full bundle as a secret.
+Keep one `SEEKRIT_TOKEN`. The upgraded v3 bundle holds the ML-KEM-1024 seed and the original P-256 private key. The provider sends only the v2 bearer to the API. A v2 bundle can still manage legacy environments and create one with `legacy = true`. To use the default for new environments, upgrade the provider token and register its key with `seekrit token confirm`. Store the full bundle in your deployment secret store.
