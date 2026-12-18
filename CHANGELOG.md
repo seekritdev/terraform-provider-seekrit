@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/mileszim/seekrit/compare/terraform-provider-v3.0.0...terraform-provider-v3.0.1) (2026-12-17)
+
+
+### Dependencies
+
+* **deps:** bump github.com/hashicorp/hcl/v2 ([#837](https://github.com/mileszim/seekrit/issues/837)) ([f3d1a05](https://github.com/mileszim/seekrit/commit/f3d1a051f7e0e2bc9022724ce7fd30fff0618793))
+
 ## [3.0.0](https://github.com/mileszim/seekrit/compare/terraform-provider-v2.4.0...terraform-provider-v3.0.0) (2026-12-06)
 
 
